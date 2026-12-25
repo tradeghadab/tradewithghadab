@@ -1,5 +1,6 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
 //@version=6
-indicator("Trend Signals", overlay = true, max_labels_count = 500)
+indicator("Trend Signals + Elliott Waves", overlay = true, max_labels_count = 500, max_lines_count = 500)
 
 // ---------- Inputs ----------
 fastLen  = input.int(20, "Fast EMA", minval = 1, group = "Trend")
@@ -13,6 +14,15 @@ showRisk = input.bool(true, "Show stop and target", group = "Risk")
 atrLen   = input.int(14, "ATR length", minval = 1, group = "Risk")
 slMult   = input.float(1.5, "Stop (x ATR)", minval = 0.1, step = 0.1, group = "Risk")
 rr       = input.float(2.0, "Target (x stop distance)", minval = 0.1, step = 0.1, group = "Risk")
+
+showWaves      = input.bool(true, "Show Elliott wave labels", group = "Elliott Waves")
+pivotStrength  = input.int(10, "Pivot strength", minval = 2, maxval = 30, tooltip = "Bars required on each side to confirm a swing high or low.", group = "Elliott Waves")
+maxPivots      = input.int(36, "Maximum recent pivots", minval = 20, maxval = 400, tooltip = "Maximum number of recent confirmed swing points to keep labeled.", group = "Elliott Waves")
+showSwingLines = input.bool(true, "Connect pivots", group = "Elliott Waves")
+upWaveColor    = input.color(color.rgb(0, 210, 235), "Rising swing color", group = "Elliott Waves")
+downWaveColor  = input.color(color.rgb(190, 125, 255), "Falling swing color", group = "Elliott Waves")
+showLabelBg    = input.bool(false, "Show label backgrounds", group = "Elliott Waves")
+labelBg        = input.color(color.rgb(27, 24, 46), "Label background", group = "Elliott Waves")
 
 // ---------- Calculations ----------
 fast  = ta.ema(close, fastLen)
@@ -64,6 +74,75 @@ plot(showRisk ? stop : na, "Stop", color = color.red, style = plot.style_linebr)
 plot(showRisk ? target : na, "Target", color = color.green, style = plot.style_linebr)
 plotshape(buy, "Buy", shape.labelup, location.belowbar, color.teal, text = "BUY", textcolor = color.white, size = size.small)
 plotshape(sell, "Sell", shape.labeldown, location.abovebar, color.red, text = "SELL", textcolor = color.white, size = size.small)
+
+// ---------- Elliott wave labels (visual only, they do not affect the signals) ----------
+// Names follow the order of the swings; Elliott's rules are not checked.
+// A swing is confirmed only after "Pivot strength" bars have closed to its right.
+f_waveName(int sequenceIndex) =>
+    switch sequenceIndex % 9
+        0 => "EW 0"
+        1 => "EW 1"
+        2 => "EW 2"
+        3 => "EW 3"
+        4 => "EW 4"
+        5 => "EW 5"
+        6 => "EW A"
+        7 => "EW B"
+        => "EW C"
+
+float pivotHigh  = ta.pivothigh(high, pivotStrength, pivotStrength)
+float pivotLow   = ta.pivotlow(low, pivotStrength, pivotStrength)
+float atrAtPivot = ta.atr(14)[pivotStrength]
+
+int   candidateDirection = 0
+float candidatePrice     = na
+if showWaves and barstate.isconfirmed
+    bool hasHigh = not na(pivotHigh)
+    bool hasLow  = not na(pivotLow)
+    if hasHigh and hasLow
+        candidateDirection := pivotHigh - close[pivotStrength] >= close[pivotStrength] - pivotLow ? 1 : -1
+    else if hasHigh
+        candidateDirection := 1
+    else if hasLow
+        candidateDirection := -1
+    candidatePrice := candidateDirection == 1 ? pivotHigh : candidateDirection == -1 ? pivotLow : na
+
+int   candidateBar        = bar_index - pivotStrength
+float labelOffset         = nz(atrAtPivot, high[pivotStrength] - low[pivotStrength]) * 0.35
+float candidateLabelPrice = candidatePrice + candidateDirection * labelOffset
+color waveColor           = candidateDirection == 1 ? upWaveColor : downWaveColor
+color waveLabelBg         = showLabelBg ? labelBg : color.new(labelBg, 100)
+
+var int   lastPivotBar       = na
+var float lastPivotPrice     = na
+var int   lastPivotDirection = 0
+var int   pivotSequenceCount = 0
+var array<label> waveLabels  = array.new<label>()
+var array<line>  swingLines  = array.new<line>()
+
+if candidateDirection != 0 and candidateBar >= 0
+    if candidateDirection == lastPivotDirection
+        // Same direction: move the last swing if the new one is more extreme.
+        bool moreExtreme = candidateDirection == 1 ? candidatePrice > lastPivotPrice : candidatePrice < lastPivotPrice
+        if moreExtreme
+            lastPivotPrice := candidatePrice
+            lastPivotBar   := candidateBar
+            if waveLabels.size() > 0
+                waveLabels.last().set_xy(candidateBar, candidateLabelPrice)
+            if swingLines.size() > 0
+                swingLines.last().set_xy2(candidateBar, candidatePrice)
+    else if na(lastPivotBar) or candidateBar > lastPivotBar
+        if showSwingLines and not na(lastPivotBar)
+            swingLines.push(line.new(lastPivotBar, lastPivotPrice, candidateBar, candidatePrice, color = waveColor, style = line.style_dotted, width = 2))
+            if swingLines.size() > maxPivots - 1
+                line.delete(swingLines.shift())
+        waveLabels.push(label.new(candidateBar, candidateLabelPrice, f_waveName(pivotSequenceCount), style = showLabelBg ? label.style_label_center : label.style_none, color = waveLabelBg, textcolor = waveColor, size = size.tiny))
+        if waveLabels.size() > maxPivots
+            label.delete(waveLabels.shift())
+        lastPivotBar       := candidateBar
+        lastPivotPrice     := candidatePrice
+        lastPivotDirection := candidateDirection
+        pivotSequenceCount += 1
 
 // ---------- Alerts ----------
 alertcondition(buy, "Buy signal", "BUY {{ticker}} {{interval}} at {{close}}")
