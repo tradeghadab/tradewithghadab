@@ -1,0 +1,70 @@
+//@version=6
+indicator("Trend Signals", overlay = true, max_labels_count = 500)
+
+// ---------- Inputs ----------
+fastLen  = input.int(20, "Fast EMA", minval = 1, group = "Trend")
+slowLen  = input.int(50, "Slow EMA", minval = 1, group = "Trend")
+useTrend = input.bool(true, "Only trade with the long-term trend", group = "Trend")
+trendLen = input.int(200, "Long-term EMA", minval = 1, group = "Trend")
+useRsi   = input.bool(true, "Use RSI filter", group = "RSI")
+rsiLen   = input.int(14, "RSI length", minval = 1, group = "RSI")
+rsiMid   = input.float(50, "Buy above / sell below", minval = 1, maxval = 99, group = "RSI")
+showRisk = input.bool(true, "Show stop and target", group = "Risk")
+atrLen   = input.int(14, "ATR length", minval = 1, group = "Risk")
+slMult   = input.float(1.5, "Stop (x ATR)", minval = 0.1, step = 0.1, group = "Risk")
+rr       = input.float(2.0, "Target (x stop distance)", minval = 0.1, step = 0.1, group = "Risk")
+
+// ---------- Calculations ----------
+fast  = ta.ema(close, fastLen)
+slow  = ta.ema(close, slowLen)
+trend = ta.ema(close, trendLen)
+rsi   = ta.rsi(close, rsiLen)
+atr   = ta.atr(atrLen)
+
+crossUp   = ta.crossover(fast, slow)
+crossDown = ta.crossunder(fast, slow)
+longOk    = (not useTrend or close > trend) and (not useRsi or rsi > rsiMid)
+shortOk   = (not useTrend or close < trend) and (not useRsi or rsi < rsiMid)
+
+// Signals appear only once the bar has closed, so they do not repaint.
+buy  = barstate.isconfirmed and crossUp and longOk
+sell = barstate.isconfirmed and crossDown and shortOk
+
+// ---------- Stop and target ----------
+var int   dir    = 0
+var float stop   = na
+var float target = na
+// Clear levels on the bar after the stop or target was touched, or on an opposite cross.
+// The signal bar itself is skipped, because the entry is at its close.
+if dir[1] == 1 and not buy[1] and (low[1] <= stop[1] or high[1] >= target[1])
+    dir := 0
+if dir[1] == -1 and not sell[1] and (high[1] >= stop[1] or low[1] <= target[1])
+    dir := 0
+if barstate.isconfirmed and ((dir == 1 and crossDown) or (dir == -1 and crossUp))
+    dir := 0
+if buy
+    dir    := 1
+    stop   := close - atr * slMult
+    target := close + atr * slMult * rr
+if sell
+    dir    := -1
+    stop   := close + atr * slMult
+    target := close - atr * slMult * rr
+if dir == 0
+    stop   := na
+    target := na
+
+// ---------- Drawing ----------
+up = fast > slow
+pFast = plot(fast, "Fast EMA", color = up ? color.teal : color.red, linewidth = 2)
+pSlow = plot(slow, "Slow EMA", color = color.new(color.gray, 30))
+fill(pFast, pSlow, color = color.new(up ? color.teal : color.red, 85), title = "Trend zone")
+plot(useTrend ? trend : na, "Long-term EMA", color = color.orange, linewidth = 2)
+plot(showRisk ? stop : na, "Stop", color = color.red, style = plot.style_linebr)
+plot(showRisk ? target : na, "Target", color = color.green, style = plot.style_linebr)
+plotshape(buy, "Buy", shape.labelup, location.belowbar, color.teal, text = "BUY", textcolor = color.white, size = size.small)
+plotshape(sell, "Sell", shape.labeldown, location.abovebar, color.red, text = "SELL", textcolor = color.white, size = size.small)
+
+// ---------- Alerts ----------
+alertcondition(buy, "Buy signal", "BUY {{ticker}} {{interval}} at {{close}}")
+alertcondition(sell, "Sell signal", "SELL {{ticker}} {{interval}} at {{close}}")
