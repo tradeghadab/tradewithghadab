@@ -22,6 +22,7 @@ Update this section only when the indicator itself changes.
 - **SELL:** the opposite.
 - **Stop and target:** stop at 1.5 x ATR(14), target at 2 x the stop distance.
 - **Timing:** signals appear only after the bar closes, so they do not repaint.
+- **Elliott wave labels:** visual only, added 25 Dec 2026 at the owner's request; they do not affect the signals, stop or target. Names (0 to 5, A to C) follow the order of the swings, and Elliott's rules are not checked. A swing is confirmed 10 bars late by default, and the last label can move while its swing extends.
 - **One backtest so far:** same rules on BTCUSDT, 4h, 2022 to 25 Dec 2026, 0.05% fee per order. 110 trades, 41% winners, +61% net against +33% for buy and hold, 17% maximum drawdown. Nearly all the profit came from buys; sells added almost nothing. This is one symbol and one timeframe, and does not predict future results.
 - **Still unknown:** which market and timeframe the owner trades.
 
