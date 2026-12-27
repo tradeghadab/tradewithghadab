@@ -24,7 +24,16 @@ Update this section only when the indicator itself changes.
 - **Timing:** signals appear only after the bar closes, so they do not repaint.
 - **Elliott wave labels:** visual only, added 25 Dec 2026 at the owner's request; they do not affect the signals, stop or target. Names (0 to 5, A to C) follow the order of the swings, and Elliott's rules are not checked. A swing is confirmed 10 bars late by default, and the last label can move while its swing extends.
 - **One backtest so far:** same rules on BTCUSDT, 4h, 2022 to 25 Dec 2026, 0.05% fee per order. 110 trades, 41% winners, +61% net against +33% for buy and hold, 17% maximum drawdown. Nearly all the profit came from buys; sells added almost nothing. This is one symbol and one timeframe, and does not predict future results.
-- **Still unknown:** which market and timeframe the owner trades.
+- **Markets and timeframes:** 5 and 15 minutes on gold, silver, oil, Nasdaq 100, S&P 500, Dow Jones, EURUSD, GBPUSD and Bitcoin.
+
+### Elliott Wave Pro (the main line of work since 26 Dec 2026)
+
+- **Code:** [`elliott-wave-pro.pine`](elliott-wave-pro.pine). A copy is saved on TradingView as "Elliott Wave Pro".
+- **Wave count:** swings need 10 bars on each side, so they confirm 10 bars late. The count checks the Elliott rules: wave 2 holds the start of wave 1, wave 3 is not the shortest, wave 4 stays out of wave 1.
+- **Entry (provisional, the owner has not chosen yet):** wave 3, when price closes beyond wave 1 after a wave 2 that retraced 38.2% to 78.6%. Wave 5 and after A-B-C exist as settings, off by default.
+- **Stop and target:** the owner asked for a stop of 50 to 100 pips and a target of 2 or 3 times the stop. Pip size is chosen per market: gold 0.1, silver and oil 0.01, indices 1, currencies 0.0001, crypto 10. On EURUSD, GBPUSD, S&P 500 and silver the wave's own stop is used when it is under 50 pips, until the owner decides.
+- **Display:** only BUY and SELL by default. The count, zones and panel are settings.
+- **First check, not a full backtest:** wave 3 entries on BTCUSDT with 2x target and 0.1% cost. 5m, 3 to 30 Nov 2026: 32 trades, 11 won, -2.4R. 15m, 8 Sep to 30 Nov 2026: 35 trades, 11 won, -5.6R. Small samples, slightly losing.
 
 ## Notes
 

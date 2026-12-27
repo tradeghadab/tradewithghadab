@@ -1,0 +1,296 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+//@version=6
+indicator("Elliott Wave Pro", overlay = true, max_labels_count = 500, max_lines_count = 500, max_boxes_count = 200)
+
+// ---------- Inputs ----------
+string G1 = "Swings"
+string G2 = "Entry"
+string G3 = "Stop and target"
+string G4 = "Look"
+
+leftBars  = input.int(10, "Bars before a swing", minval = 2, maxval = 50, group = G1)
+rightBars = input.int(10, "Bars after a swing", minval = 1, maxval = 50, group = G1, tooltip = "A swing is confirmed this many bars late. Lower is faster but gives more false swings.")
+
+useWave3 = input.bool(true, "Enter for wave 3", group = G2, tooltip = "After a valid wave 2, when price closes beyond the end of wave 1.")
+useWave5 = input.bool(false, "Enter for wave 5", group = G2, tooltip = "After a valid wave 4, when price closes back through half of wave 4.")
+useAbc   = input.bool(false, "Enter after A-B-C", group = G2, tooltip = "After five waves and an A-B-C correction, when price closes beyond the end of B.")
+minRetr  = input.float(0.382, "Wave 2 retracement, from", minval = 0, maxval = 1, step = 0.01, group = G2)
+maxRetr  = input.float(0.786, "Wave 2 retracement, to", minval = 0, maxval = 1, step = 0.01, group = G2)
+trendLen = input.int(0, "Only trade with this EMA (0 = off)", minval = 0, group = G2)
+
+minPips  = input.float(50, "Smallest stop (pips)", minval = 0, group = G3)
+underMin = input.string("Automatic", "If the wave needs a smaller stop", options = ["Automatic", "Use the smallest stop", "Use the wave's stop"], group = G3, tooltip = "50 pips is far on 5 and 15 minutes for EURUSD, GBPUSD, S&P 500 and silver. Automatic uses the wave's own stop on those, and the smallest stop on the rest.")
+maxPips  = input.float(100, "Largest stop (pips)", minval = 1, group = G3)
+overMax  = input.string("Use the largest stop", "If the wave needs a bigger stop", options = ["Use the largest stop", "Skip the trade"], group = G3)
+rrInput  = input.int(2, "Target (x stop)", options = [2, 3], group = G3)
+pipInput = input.float(0, "Pip size in price (0 = automatic)", minval = 0, group = G3, tooltip = "Automatic: 10 on crypto, 1 on indices, 0.1 on gold, 0.01 on silver and oil, 0.0001 on currencies, 0.01 on yen pairs.")
+costInput = input.float(-1, "Cost per trade, % of price (-1 = automatic)", minval = -1, step = 0.01, group = G3, tooltip = "Spread and fees for entry and exit together. Automatic: 0.1 on crypto, 0.05 on silver and oil, 0.01 on other markets. Only affects the panel.")
+
+showCount = input.bool(false, "Show wave count", group = G4)
+showZones = input.bool(false, "Show stop and target zones", group = G4)
+showPanel = input.bool(false, "Show panel", group = G4)
+upColor   = input.color(color.rgb(0, 210, 235), "Up", group = G4)
+downColor = input.color(color.rgb(190, 125, 255), "Down", group = G4)
+
+// ---------- Pip size ----------
+f_pip() =>
+    string t = str.upper(syminfo.ticker)
+    if pipInput > 0
+        pipInput
+    else if str.contains(t, "XAU") or str.contains(t, "GOLD") or str.contains(t, "GC1")
+        0.1
+    else if str.contains(t, "XAG") or str.contains(t, "SILVER") or str.contains(t, "SI1") or str.contains(t, "OIL") or str.contains(t, "WTI") or str.contains(t, "CL1")
+        0.01
+    else if syminfo.type == "crypto" or str.contains(t, "BTC")
+        10.0
+    else if syminfo.type == "forex"
+        str.contains(t, "JPY") ? 0.01 : 0.0001
+    else
+        1.0
+float pip = f_pip()
+f_cost() =>
+    string t = str.upper(syminfo.ticker)
+    if costInput >= 0
+        costInput
+    else if syminfo.type == "crypto" or str.contains(t, "BTC")
+        0.1
+    else if str.contains(t, "XAG") or str.contains(t, "SILVER") or str.contains(t, "SI1") or str.contains(t, "OIL") or str.contains(t, "WTI") or str.contains(t, "CL1")
+        0.05
+    else
+        0.01
+float costPct = f_cost()
+// Markets where 50 pips is far away on 5 and 15 minutes.
+f_slow() =>
+    string t = str.upper(syminfo.ticker)
+    bool metal = str.contains(t, "XAU") or str.contains(t, "GOLD")
+    (syminfo.type == "forex" and not metal) or str.contains(t, "XAG") or str.contains(t, "SILVER") or str.contains(t, "SI1") or str.contains(t, "SPX") or str.contains(t, "US500") or str.contains(t, "SP500") or str.contains(t, "ES1")
+bool useMin = underMin == "Use the smallest stop" or (underMin == "Automatic" and not f_slow())
+
+// ---------- Swings: alternating highs and lows ----------
+atr = ta.atr(14)
+ema = ta.ema(close, math.max(trendLen, 1))
+pivotHigh = ta.pivothigh(high, leftBars, rightBars)
+pivotLow  = ta.pivotlow(low, leftBars, rightBars)
+
+var array<float> pPrice = array.new<float>()
+var array<int>   pBar   = array.new<int>()
+var array<int>   pDir   = array.new<int>()
+
+f_addSwing(int d, float price) =>
+    int b = bar_index - rightBars
+    int n = pDir.size()
+    if n > 0 and pDir.last() == d
+        if (price - pPrice.last()) * d > 0
+            pPrice.set(n - 1, price)
+            pBar.set(n - 1, b)
+    else
+        pPrice.push(price)
+        pBar.push(b)
+        pDir.push(d)
+        if n >= 80
+            pPrice.shift()
+            pBar.shift()
+            pDir.shift()
+    pDir.size()
+
+if barstate.isconfirmed
+    if not na(pivotHigh)
+        f_addSwing(1, pivotHigh)
+    if not na(pivotLow)
+        f_addSwing(-1, pivotLow)
+
+// ---------- Elliott rules ----------
+// Every check starts at the swing with index i, which is point 0. d is 1 for a rising count, -1 for a falling one.
+f_leg(int i, int d) => (pPrice.get(i + 1) - pPrice.get(i)) * d
+
+// Points 0 to 2: wave 2 does not go beyond the start of wave 1.
+f_valid2(int i, int d) =>
+    pDir.get(i) == -d and (pPrice.get(i + 2) - pPrice.get(i)) * d > 0
+// Points 0 to 4: wave 3 goes beyond wave 1, and wave 4 does not enter the price area of wave 1.
+f_valid4(int i, int d) =>
+    f_valid2(i, d) and (pPrice.get(i + 3) - pPrice.get(i + 1)) * d > 0 and (pPrice.get(i + 4) - pPrice.get(i + 1)) * d > 0
+// Points 0 to 5: wave 5 makes a new extreme, and wave 3 is not the shortest of waves 1, 3 and 5.
+f_valid5(int i, int d) =>
+    bool ok = false
+    if f_valid4(i, d)
+        float w1 = f_leg(i, d)
+        float w3 = f_leg(i + 2, d)
+        float w5 = f_leg(i + 4, d)
+        ok := (pPrice.get(i + 5) - pPrice.get(i + 3)) * d > 0 and not (w3 < w1 and w3 < w5)
+    ok
+// Points 5 to C, where i is point 0: B stays inside wave 5, C goes beyond A, and C holds above the start.
+f_validAbc(int i, int d) =>
+    float p5 = pPrice.get(i + 5)
+    float a  = pPrice.get(i + 6)
+    float b  = pPrice.get(i + 7)
+    float c  = pPrice.get(i + 8)
+    (p5 - b) * d > 0 and (a - c) * d > 0 and (c - pPrice.get(i)) * d > 0
+
+// ---------- Setups: the only part to change for a different entry ----------
+var int usedSwing = na
+string setup   = ""
+int    side    = 0
+float  trigger = na
+float  invalid = na
+
+int n = pDir.size()
+if n >= 3
+    side    := -pDir.last()
+    invalid := pPrice.last()
+    if n >= 9 and useAbc
+        if f_valid5(n - 9, side) and f_validAbc(n - 9, side)
+            setup   := "ABC"
+            trigger := pPrice.get(n - 2)
+    if setup == "" and n >= 5
+        if f_valid4(n - 5, side)
+            // A complete 0-4 count is a wave 5 case, never a wave 3 case.
+            setup   := useWave5 ? "W5" : "none"
+            trigger := invalid + side * 0.5 * math.abs(pPrice.get(n - 2) - invalid)
+    if setup == "" and useWave3
+        if f_valid2(n - 3, side)
+            float w1   = f_leg(n - 3, side)
+            float retr = math.abs(pPrice.get(n - 2) - invalid) / w1
+            if retr >= minRetr and retr <= maxRetr
+                setup   := "W3"
+                trigger := pPrice.get(n - 2)
+bool ready = (setup == "W3" or setup == "W5" or setup == "ABC") and (na(usedSwing) or usedSwing != pBar.last())
+
+// ---------- Trades (closed bars only, one at a time) ----------
+var int    pos     = 0
+var float  entry   = na
+var float  stop    = na
+var float  target  = na
+var string kind    = ""
+var int    trades  = 0
+var int    wins    = 0
+var float  totalR  = 0.0
+bool  buy     = false
+bool  sell    = false
+bool  closed  = false
+float closedR = na
+
+if barstate.isconfirmed
+    if pos != 0
+        bool hitStop   = pos == 1 ? low <= stop : high >= stop
+        bool hitTarget = pos == 1 ? high >= target : low <= target
+        // If one bar touches both levels, count the stop.
+        if hitStop or hitTarget
+            float exitPrice = hitStop ? stop : target
+            closedR := ((exitPrice - entry) * pos - entry * costPct / 100) / math.abs(entry - stop)
+            trades += 1
+            wins   += closedR > 0 ? 1 : 0
+            totalR += closedR
+            closed := true
+            pos    := 0
+    if ready
+        if (close - invalid) * side <= 0
+            // Price went beyond the last swing, so this count is no longer valid.
+            usedSwing := pBar.last()
+        else if (close - trigger) * side > 0
+            // One attempt per count, taken or skipped.
+            usedSwing := pBar.last()
+            float need = math.abs(close - invalid)
+            float least = useMin ? minPips * pip : 0
+            float risk = math.min(math.max(need, least), maxPips * pip)
+            bool  fits = need <= maxPips * pip or overMax == "Use the largest stop"
+            bool  trendOk = trendLen == 0 or (close - ema) * side > 0
+            if pos == 0 and trendOk and fits
+                pos    := side
+                buy    := side == 1
+                sell   := side == -1
+                entry  := close
+                stop   := close - side * risk
+                target := close + side * risk * rrInput
+                kind   := setup
+
+// ---------- Drawing: signals and zones ----------
+var box riskBox   = na
+var box rewardBox = na
+f_kind(string k) => k == "W3" ? "Wave 3" : k == "W5" ? "Wave 5" : k == "ABC" ? "After ABC" : "-"
+
+if (pos != 0 or closed) and not na(riskBox)
+    riskBox.set_right(bar_index)
+    rewardBox.set_right(bar_index)
+if buy or sell
+    color c = buy ? upColor : downColor
+    label.new(bar_index, buy ? low - atr * 0.4 : high + atr * 0.4, (buy ? "BUY\n" : "SELL\n") + f_kind(kind), style = buy ? label.style_label_up : label.style_label_down, color = c, textcolor = color.black, size = size.normal, tooltip = "Entry " + str.tostring(entry, format.mintick) + "\nStop " + str.tostring(stop, format.mintick) + " (" + str.tostring(math.abs(entry - stop) / pip, "0") + " pips)\nTarget " + str.tostring(target, format.mintick))
+    if showZones
+        riskBox   := box.new(bar_index, math.max(entry, stop), bar_index + 1, math.min(entry, stop), border_color = color.new(color.red, 50), bgcolor = color.new(color.red, 85))
+        rewardBox := box.new(bar_index, math.max(entry, target), bar_index + 1, math.min(entry, target), border_color = color.new(color.green, 50), bgcolor = color.new(color.green, 85))
+if closed and showZones
+    label.new(bar_index, high + atr * 0.2, (closedR > 0 ? "+" : "") + str.tostring(closedR, "0.0") + "R", style = label.style_none, textcolor = closedR > 0 ? color.green : color.red, size = size.small)
+
+// ---------- Drawing: wave count ----------
+// The count is redrawn on the last bar from all stored swings. It can change as new swings
+// confirm. Signals above never change, because they only use what was known on their bar.
+var array<label> marks = array.new<label>()
+var array<line>  legs  = array.new<line>()
+var string liveCount = "No valid count"
+
+f_mark(int i, string txt, color c) =>
+    int d = pDir.get(i)
+    marks.push(label.new(pBar.get(i), pPrice.get(i), txt, style = d == 1 ? label.style_label_down : label.style_label_up, color = color.new(color.black, 100), textcolor = c, size = size.normal))
+
+if barstate.islast
+    while marks.size() > 0
+        label.delete(marks.pop())
+    while legs.size() > 0
+        line.delete(legs.pop())
+    liveCount := "No valid count"
+    if showCount and n > 1
+        for i = 0 to n - 2
+            legs.push(line.new(pBar.get(i), pPrice.get(i), pBar.get(i + 1), pPrice.get(i + 1), color = color.new(pDir.get(i + 1) == 1 ? upColor : downColor, 50), style = line.style_dotted))
+    int i = 0
+    while i < n - 2
+        int   d    = -pDir.get(i)
+        color c    = d == 1 ? upColor : downColor
+        int   step = 1
+        int   shown = 0
+        string way = d == 1 ? " up" : " down"
+        if i + 5 < n
+            if f_valid5(i, d)
+                shown := 5
+                step  := 5
+                liveCount := "5 waves" + way + " done"
+                if i + 8 < n
+                    if f_validAbc(i, d)
+                        step := 8
+                        liveCount := "A-B-C done after 5" + way
+                        if showCount
+                            f_mark(i + 6, "A", color.orange)
+                            f_mark(i + 7, "B", color.orange)
+                            f_mark(i + 8, "C", color.orange)
+        else if i + 4 < n
+            if f_valid4(i, d)
+                shown := 4
+                step  := 4
+                liveCount := "Wave 5" + way + " expected"
+        else if i + 2 < n
+            if f_valid2(i, d) and i + 3 >= n
+                shown := 2
+                step  := 2
+                liveCount := "Wave 3" + way + " expected"
+        if shown > 0 and showCount
+            for k = 1 to shown
+                f_mark(i + k, str.tostring(k), c)
+        i += step
+
+// ---------- Panel ----------
+var table panel = table.new(position.top_right, 2, 7, bgcolor = color.rgb(14, 17, 28), border_color = color.rgb(40, 46, 66), border_width = 1)
+f_row(int r, string name, string value, color c) =>
+    table.cell(panel, 0, r, name, text_color = color.rgb(150, 160, 185), text_halign = text.align_left, text_size = size.small)
+    table.cell(panel, 1, r, value, text_color = c, text_halign = text.align_right, text_size = size.small)
+if showPanel and barstate.islast
+    f_row(0, "ELLIOTT WAVE PRO", syminfo.ticker, color.white)
+    f_row(1, "Count", liveCount, color.white)
+    f_row(2, "Waiting for", ready ? f_kind(setup) + (side == 1 ? " BUY above " : " SELL below ") + str.tostring(trigger, format.mintick) : "-", side == 1 ? upColor : downColor)
+    f_row(3, "Trade", pos == 1 ? "LONG " + f_kind(kind) : pos == -1 ? "SHORT " + f_kind(kind) : "None", pos == 1 ? upColor : pos == -1 ? downColor : color.gray)
+    f_row(4, "Stop / Target", pos == 0 ? "-" : str.tostring(stop, format.mintick) + " / " + str.tostring(target, format.mintick), color.white)
+    f_row(5, "Past trades / won", str.tostring(trades) + " / " + (trades > 0 ? str.tostring(100.0 * wins / trades, "0") + "%" : "-"), color.white)
+    f_row(6, "Net after cost", str.tostring(totalR, "0.0") + "R", totalR >= 0 ? color.green : color.red)
+
+// ---------- Alerts ----------
+if buy or sell
+    alert((buy ? "BUY " : "SELL ") + syminfo.ticker + " " + timeframe.period + " | " + f_kind(kind) + " | entry " + str.tostring(entry, format.mintick) + " | stop " + str.tostring(stop, format.mintick) + " | target " + str.tostring(target, format.mintick), alert.freq_once_per_bar_close)
+alertcondition(buy, "Buy signal", "BUY {{ticker}} {{interval}} at {{close}}")
+alertcondition(sell, "Sell signal", "SELL {{ticker}} {{interval}} at {{close}}")
